@@ -58,6 +58,28 @@ jobs:
                   sudo apt-get update
                   sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libgtk-3-dev
 
+            - name: Install rcodesign (macOS)
+              if: runner.os == 'macOS'
+              env:
+                  RCODESIGN_VERSION: "0.29.0"
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  case "$(uname -m)" in
+                    x86_64) target=x86_64-apple-darwin ;;
+                    aarch64|arm64) target=aarch64-apple-darwin ;;
+                    *) echo "no rcodesign build for $(uname -m)" >&2; exit 1 ;;
+                  esac
+                  name="apple-codesign-${RCODESIGN_VERSION}-${target}"
+                  base="https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VERSION}"
+                  workdir="$RUNNER_TEMP/rcodesign-install"
+                  mkdir -p "$workdir"
+                  curl -fsSL "${base}/${name}.tar.gz" -o "$workdir/rcodesign.tar.gz"
+                  curl -fsSL "${base}/${name}.tar.gz.sha256" -o "$workdir/rcodesign.tar.gz.sha256"
+                  echo "$(cat "$workdir/rcodesign.tar.gz.sha256")  $workdir/rcodesign.tar.gz" | shasum -a 256 -c -
+                  tar xzf "$workdir/rcodesign.tar.gz" -C "$workdir"
+                  install -m 755 "$workdir/${name}/rcodesign" "$RUNNER_TEMP/rcodesign"
+
             - name: Set output filename
               id: vars
               shell: bash
@@ -176,8 +198,9 @@ jobs:
                   test "$(plutil -extract CFBundleIdentifier raw -o - "$app_dir/Contents/Info.plist")" = "me.puush.client"
                   test -n "$(plutil -extract NSScreenCaptureUsageDescription raw -o - "$app_dir/Contents/Info.plist")"
 
-                  codesign --force --sign - --requirements '=designated => identifier "me.puush.client"' --timestamp=none "$app_dir"
-                  codesign --verify --strict "$app_dir"
+                  "$RUNNER_TEMP/rcodesign" sign "$app_dir"
+                  test -s "$app_dir/Contents/_CodeSignature/CodeResources"
+                  codesign --verify --strict -R='identifier "me.puush.client"' "$app_dir"
 
                   ditto -c -k --sequesterRsrc --keepParent \
                     "$app_dir" \
